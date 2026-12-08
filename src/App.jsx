@@ -3,13 +3,18 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  CalendarDays,
   Check,
   CheckCircle2,
+  ChevronLeft,
   ChevronDown,
+  ChevronRight,
   ClipboardList,
   Copy,
+  Clock3,
   Heart,
   LockKeyhole,
+  Plus,
   Printer,
   Search,
   ShieldCheck,
@@ -54,6 +59,25 @@ const habitQuestions = [
   ["implants", "Marcapasso, prótese, placas ou pinos?"],
 ];
 const objectiveChoices = ["Inchaço", "Bem-estar/relaxamento", "Pós-operatório", "Outro"];
+const weekDays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
+
+function dateKey(date) {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+function parseDateKey(value) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, month - 1, day);
+}
+
+function monthRange(month) {
+  const first = new Date(month.getFullYear(), month.getMonth(), 1);
+  const last = new Date(month.getFullYear(), month.getMonth() + 1, 0);
+  return { from: dateKey(first), to: dateKey(last) };
+}
 
 function Field({ label, value, onChange, type = "text", required = false, placeholder = "" }) {
   return (
@@ -115,6 +139,19 @@ function App() {
   const [adminUser, setAdminUser] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
   const [records, setRecords] = useState([]);
+  const [appointments, setAppointments] = useState([]);
+  const [calendarMonth, setCalendarMonth] = useState(() => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), 1);
+  });
+  const [selectedDate, setSelectedDate] = useState(() => dateKey(new Date()));
+  const [appointmentForm, setAppointmentForm] = useState(() => ({
+    client_name: "",
+    phone: "",
+    appointment_date: dateKey(new Date()),
+    appointment_time: "",
+    notes: "",
+  }));
   const [selectedRecord, setSelectedRecord] = useState(null);
   const [query, setQuery] = useState("");
   const [message, setMessage] = useState("");
@@ -197,6 +234,91 @@ function App() {
       headers: { Authorization: `Bearer ${token}` },
     });
     setRecords(data.records);
+  };
+  const loadAppointments = async (token = adminToken, month = calendarMonth) => {
+    const range = monthRange(month);
+    const params = new URLSearchParams({ from_date: range.from, to_date: range.to });
+    const data = await request(`${RECORDS_API}/admin/appointments?${params}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+    setAppointments(data.appointments);
+  };
+  const openCalendar = async () => {
+    setBusy(true);
+    setMessage("");
+    try {
+      await loadAppointments();
+      go("admin-calendar");
+    } catch (error) {
+      setMessage(error.message || "Não foi possível carregar o calendário.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const changeCalendarMonth = async (amount) => {
+    const nextMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + amount, 1);
+    const nextSelectedDate = dateKey(nextMonth);
+    setCalendarMonth(nextMonth);
+    setSelectedDate(nextSelectedDate);
+    setAppointmentForm((current) => ({ ...current, appointment_date: nextSelectedDate }));
+    setBusy(true);
+    setMessage("");
+    try {
+      await loadAppointments(adminToken, nextMonth);
+    } catch (error) {
+      setMessage(error.message || "Não foi possível carregar os agendamentos.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const selectCalendarDate = (value) => {
+    setSelectedDate(value);
+    setAppointmentForm((current) => ({ ...current, appointment_date: value }));
+  };
+  const setAppointmentDate = async (value) => {
+    if (!value) return;
+    const date = parseDateKey(value);
+    const nextMonth = new Date(date.getFullYear(), date.getMonth(), 1);
+    setAppointmentForm((current) => ({ ...current, appointment_date: value }));
+    setSelectedDate(value);
+    if (nextMonth.getMonth() === calendarMonth.getMonth() && nextMonth.getFullYear() === calendarMonth.getFullYear()) return;
+
+    setCalendarMonth(nextMonth);
+    setBusy(true);
+    setMessage("");
+    try {
+      await loadAppointments(adminToken, nextMonth);
+    } catch (error) {
+      setMessage(error.message || "Não foi possível carregar os agendamentos.");
+    } finally {
+      setBusy(false);
+    }
+  };
+  const submitAppointment = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setMessage("");
+    try {
+      await request(`${RECORDS_API}/admin/appointments`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify(appointmentForm),
+      });
+      await loadAppointments();
+      setSelectedDate(appointmentForm.appointment_date);
+      setAppointmentForm((current) => ({
+        ...current,
+        client_name: "",
+        phone: "",
+        appointment_time: "",
+        notes: "",
+      }));
+      setMessage("Horário salvo na agenda. A cliente ainda precisa ser avisada e confirmar pelo WhatsApp.");
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
   };
   const openAdmin = async (event) => {
     event.preventDefault();
@@ -431,6 +553,7 @@ function App() {
         {page === "admin" && (
           <div className="content-page admin-page"><div className="admin-heading"><div><span className="eyebrow">ACOMPANHAMENTO</span><h1>Clientes e fichas</h1><p>Consulte fichas e acompanhe a evolução das sessões.</p></div><button className="button quiet" onClick={logout}>Sair</button></div>
             {message && <div className="error-message" role="alert">{message}</div>}
+            <div className="admin-tabs"><button className="active" onClick={() => go("admin")}><UsersRound size={16} /> Clientes e fichas</button><button onClick={openCalendar}><CalendarDays size={16} /> Calendário</button></div>
             <div className="admin-stats"><div><UsersRound size={19} /><span><b>{records.length}</b><small>fichas cadastradas</small></span></div><div><ShieldCheck size={19} /><span><b>Protegidas</b><small>dados criptografados</small></span></div></div>
             <div className="records-card"><div className="records-title"><div><h2>Fichas recentes</h2><p>Informações visíveis apenas para você.</p></div><label className="search-field"><Search size={16} /><input placeholder="Buscar cliente" value={query} onChange={(e) => setQuery(e.target.value)} /></label></div>
               {records.filter((item) => item.full_name.toLowerCase().includes(query.toLowerCase())).length === 0
@@ -438,6 +561,53 @@ function App() {
                 : <div className="records-list">{records.filter((item) => item.full_name.toLowerCase().includes(query.toLowerCase())).map((item) => <button className="record-item" key={item.id} onClick={() => openRecord(item.id)}><span className="avatar">{item.full_name.split(" ").map((x) => x[0]).slice(0, 2).join("").toUpperCase()}</span><span className="record-name"><b>{item.full_name}</b><small>{item.phone || "Sem telefone informado"}</small></span><span className="record-date">{new Date(item.created_at).toLocaleDateString("pt-BR")}</span><ChevronDown className="record-chevron" size={17} /></button>)}</div>}
             </div>
             <div className="admin-privacy"><LockKeyhole size={17} /><span>As informações de saúde são confidenciais. Acesse somente quando necessário para o atendimento.</span></div>
+          </div>
+        )}
+
+        {page === "admin-calendar" && (
+          <div className="content-page admin-page calendar-page">
+            <div className="admin-heading"><div><span className="eyebrow">AGENDA DE ATENDIMENTOS</span><h1>Calendário</h1><p>Organize os horários das clientes.</p></div><button className="button quiet" onClick={logout}>Sair</button></div>
+            <div className="admin-tabs"><button onClick={() => go("admin")}><UsersRound size={16} /> Clientes e fichas</button><button className="active" onClick={openCalendar}><CalendarDays size={16} /> Calendário</button></div>
+            {message && <div className={message.startsWith("Horário salvo") ? "success-message" : "error-message"} role="status">{message}</div>}
+            <div className="calendar-layout">
+              <section className="calendar-panel">
+                <div className="calendar-month-heading">
+                  <div><h2>{calendarMonth.toLocaleDateString("pt-BR", { month: "long", year: "numeric" })}</h2><p>Selecione um dia para ver os horários.</p></div>
+                  <div className="month-actions"><button aria-label="Mês anterior" onClick={() => changeCalendarMonth(-1)} disabled={busy}><ChevronLeft size={18} /></button><button aria-label="Próximo mês" onClick={() => changeCalendarMonth(1)} disabled={busy}><ChevronRight size={18} /></button></div>
+                </div>
+                <div className="calendar-grid" role="grid" aria-label="Calendário mensal">
+                  {weekDays.map((day) => <span className="calendar-weekday" key={day}>{day}</span>)}
+                  {Array.from({ length: 42 }, (_, index) => {
+                    const firstWeekday = (new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), 1).getDay() + 6) % 7;
+                    const dayNumber = index - firstWeekday + 1;
+                    const isInMonth = dayNumber > 0 && dayNumber <= new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 0).getDate();
+                    if (!isInMonth) return <span className="calendar-day empty" key={`empty-${index}`} />;
+                    const value = dateKey(new Date(calendarMonth.getFullYear(), calendarMonth.getMonth(), dayNumber));
+                    const count = appointments.filter((item) => item.appointment_date === value).length;
+                    const isToday = value === dateKey(new Date());
+                    return <button type="button" role="gridcell" aria-label={`${dayNumber} ${calendarMonth.toLocaleDateString("pt-BR", { month: "long" })}, ${count} agendamentos`} aria-pressed={selectedDate === value} className={`calendar-day${selectedDate === value ? " selected" : ""}${isToday ? " today" : ""}`} key={value} onClick={() => selectCalendarDate(value)}><span>{dayNumber}</span>{count > 0 && <i>{count}</i>}</button>;
+                  })}
+                </div>
+                <div className="day-appointments">
+                  <div className="day-appointments-heading"><div><h3>{parseDateKey(selectedDate).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}</h3><span>{appointments.filter((item) => item.appointment_date === selectedDate).length} horários</span></div><button className="text-button" onClick={() => setAppointmentForm((current) => ({ ...current, appointment_date: selectedDate }))}><Plus size={14} /> Novo horário</button></div>
+                  {appointments.filter((item) => item.appointment_date === selectedDate).length === 0
+                    ? <div className="calendar-empty">Nenhum atendimento neste dia.</div>
+                    : <div className="appointment-list">{appointments.filter((item) => item.appointment_date === selectedDate).map((appointment) => <article className="appointment-card" key={appointment.id}><span className="appointment-time"><Clock3 size={15} />{appointment.appointment_time}</span><div><b>{appointment.client_name}</b><span>{appointment.phone}</span>{appointment.notes && <small>{appointment.notes}</small>}</div><span className="appointment-status">Aguardando confirmação</span></article>)}</div>}
+                </div>
+              </section>
+              <section className="appointment-form-panel">
+                <div className="section-heading"><span className="section-number"><Plus size={16} /></span><div><h2>Novo agendamento</h2><p>Informe os dados e escolha um horário livre.</p></div></div>
+                <form onSubmit={submitAppointment}>
+                  <Field label="Nome da cliente" value={appointmentForm.client_name} onChange={(v) => setAppointmentForm((current) => ({ ...current, client_name: v }))} required />
+                  <Field label="Telefone / WhatsApp" type="tel" value={appointmentForm.phone} onChange={(v) => setAppointmentForm((current) => ({ ...current, phone: v }))} required placeholder="(00) 00000-0000" />
+                  <Field label="Data" type="date" value={appointmentForm.appointment_date} onChange={setAppointmentDate} required />
+                  <Field label="Horário" type="time" value={appointmentForm.appointment_time} onChange={(v) => setAppointmentForm((current) => ({ ...current, appointment_time: v }))} required />
+                  <TextArea label="Observações (opcional)" value={appointmentForm.notes} onChange={(v) => setAppointmentForm((current) => ({ ...current, notes: v }))} placeholder="Ex.: duração ou informação útil para o atendimento" />
+                  <div className="calendar-notice"><ShieldCheck size={16} /><span>O horário ficará salvo na agenda. A integração de confirmação por WhatsApp/n8n será adicionada depois.</span></div>
+                  <button className="button primary calendar-submit" disabled={busy}><CalendarDays size={16} />{busy ? "Salvando..." : "Salvar na agenda"}</button>
+                </form>
+              </section>
+            </div>
           </div>
         )}
 
