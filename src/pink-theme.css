@@ -155,6 +155,23 @@ body {
   accent-color: #a33b5b;
 }
 
+.required-group-label {
+  margin: 0 0 7px;
+  color: #4f5d53;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.required-group-label i {
+  color: #a76b5d;
+  font-style: normal;
+}
+
+.yes-no legend i {
+  color: #a76b5d;
+  font-style: normal;
+}
+
 .section-number {
   background: #fff0f2;
 }
@@ -439,6 +456,35 @@ button.calendar-day:hover {
   background: #f9e9ed;
   border-radius: 10px;
   font-size: 9px;
+}
+
+.appointment-status.confirmed {
+  color: #42634c;
+  background: #e9f2e9;
+}
+
+.appointment-confirm {
+  grid-column: 2;
+  justify-self: start;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 9px;
+  color: #7d324d;
+  background: #fff;
+  border: 1px solid #e8c6cf;
+  border-radius: 5px;
+  font-size: 10px;
+  font-weight: 600;
+}
+
+.appointment-confirm:hover {
+  background: #fff0f2;
+}
+
+.appointment-confirm:disabled {
+  opacity: 0.6;
+  cursor: wait;
 }
 
 .appointment-form-panel .section-heading {

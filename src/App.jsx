@@ -61,6 +61,20 @@ const habitQuestions = [
 const objectiveChoices = ["Inchaço", "Bem-estar/relaxamento", "Pós-operatório", "Outro"];
 const weekDays = ["Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom"];
 
+function formatBrazilianPhone(value) {
+  const digits = String(value || "").replace(/\D/g, "").slice(0, 11);
+  if (digits.length === 0) return "";
+  if (digits.length < 2) return `(${digits}`;
+  if (digits.length === 2) return `(${digits})`;
+
+  const areaCode = digits.slice(0, 2);
+  const number = digits.slice(2);
+  const prefixLength = digits.length > 10 ? 5 : 4;
+  const prefix = number.slice(0, prefixLength);
+  const suffix = number.slice(prefixLength);
+  return `(${areaCode}) ${prefix}${suffix ? `-${suffix}` : ""}`;
+}
+
 function dateKey(date) {
   const year = date.getFullYear();
   const month = String(date.getMonth() + 1).padStart(2, "0");
@@ -79,16 +93,19 @@ function monthRange(month) {
   return { from: dateKey(first), to: dateKey(last) };
 }
 
-function Field({ label, value, onChange, type = "text", required = false, placeholder = "" }) {
+function Field({ label, value, onChange, type = "text", required = false, placeholder = "", min, max }) {
   return (
     <label className="field">
       <span>{label}{required && <i> *</i>}</span>
       <input
         type={type}
-        value={value || ""}
-        onChange={(event) => onChange(event.target.value)}
+        value={type === "tel" ? formatBrazilianPhone(value) : value || ""}
+        onChange={(event) => onChange(type === "tel" ? formatBrazilianPhone(event.target.value) : event.target.value)}
+        inputMode={type === "tel" ? "tel" : undefined}
         required={required}
         placeholder={placeholder}
+        min={min}
+        max={max}
       />
     </label>
   );
@@ -103,13 +120,13 @@ function TextArea({ label, value, onChange, placeholder = "" }) {
   );
 }
 
-function YesNo({ label, value, onChange }) {
+function YesNo({ label, value, onChange, required = false }) {
   return (
     <fieldset className="yes-no">
-      <legend>{label}</legend>
+      <legend>{label}{required && <i> *</i>}</legend>
       {["Sim", "Não"].map((choice) => (
         <label key={choice} className={value === choice ? "choice selected" : "choice"}>
-          <input type="radio" name={label} value={choice} checked={value === choice} onChange={() => onChange(choice)} />
+          <input type="radio" name={label} value={choice} checked={value === choice} onChange={() => onChange(choice)} required={required} />
           {choice}
         </label>
       ))}
@@ -178,6 +195,10 @@ function App() {
   };
   const submitForm = async (event) => {
     event.preventDefault();
+    if (answers.objective.length === 0) {
+      setMessage("Selecione pelo menos um objetivo para o atendimento.");
+      return;
+    }
     setBusy(true);
     setMessage("");
     try {
@@ -185,6 +206,23 @@ function App() {
       setReceipt(data.access_code);
       sessionStorage.setItem("fabi_receipt", data.access_code);
       go("success");
+    } catch (error) {
+      setMessage(error.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const setAppointmentStatus = async (appointment, status) => {
+    setBusy(true);
+    setMessage("");
+    try {
+      await request(`${RECORDS_API}/admin/appointments/${appointment.id}`, {
+        method: "PATCH",
+        headers: { Authorization: `Bearer ${adminToken}` },
+        body: JSON.stringify({ status }),
+      });
+      await loadAppointments();
+      setMessage(status === "confirmed" ? "Agendamento marcado como confirmado." : "Agendamento voltou para aguardando confirmação.");
     } catch (error) {
       setMessage(error.message);
     } finally {
@@ -391,7 +429,7 @@ function App() {
     </header>
   );
 
-  const printRecord = (record) => (
+  const printRecord = (record, includeAdminSections = false) => (
     <div className="print-sheet">
       <div className="print-brand"><b>FABI</b><span>DRENAGEM LINFÁTICA</span></div>
       <h1>Ficha de Anamnese e Avaliação</h1>
@@ -410,20 +448,23 @@ function App() {
       <div className="print-grid">{habitQuestions.map(([key, label]) => <p key={key}><b>{label}</b> {record.data.habits?.[key] || "—"}</p>)}</div>
       <p><b>Água/dia:</b> {record.data.water} &nbsp; <b>Pressão arterial:</b> {record.data.blood_pressure}</p>
       <p><b>Observações:</b> {record.data.habit_details}</p>
-      <h3>5. Avaliação, cuidados e observações</h3>
-      <p><b>Queixas relatadas:</b> {record.data.reported_complaints}</p>
-      <p><b>Observações/orientações:</b> {record.data.clinical_notes}</p>
-      <h3>6. Controle das sessões</h3>
-      <div className="print-grid">{(record.data.sessions || []).map((session, index) => <p key={index}><b>{index + 1}ª sessão:</b> {session.date} {session.notes}</p>)}</div>
+      {includeAdminSections && <>
+        <h3>5. Avaliação, cuidados e observações</h3>
+        <p><b>Queixas relatadas:</b> {record.data.reported_complaints || "—"}</p>
+        <p><b>Observações/orientações:</b> {record.data.clinical_notes || "—"}</p>
+        <h3>6. Controle das sessões</h3>
+        <div className="print-grid">{(record.data.sessions || []).map((session, index) => <p key={index}><b>{index + 1}ª sessão:</b> {session.date || "—"} {session.notes}</p>)}</div>
+        {record.data.admin_notes && <p><b>Notas internas de acompanhamento:</b> {record.data.admin_notes}</p>}
+      </>}
       <h3>7. Declaração e consentimento</h3>
       <p>Declaro que respondi às perguntas com informações verdadeiras e me comprometo a comunicar qualquer mudança no meu estado de saúde, uso de medicamentos, gestação, cirurgia ou sintomas antes de cada sessão. Recebi explicações sobre a proposta, os limites e os possíveis desconfortos da drenagem linfática manual. Compreendo que esta ficha não substitui avaliação médica e não garante resultado específico.</p>
-      <p><b>Nome da cliente:</b> {record.data.signature_name} &nbsp; <b>Data:</b> {record.data.consent_date}</p>
+      <p><b>Nome da cliente:</b> {record.data.full_name} &nbsp; <b>Data:</b> ____/____/________</p>
       <p>Assinatura da cliente: ______________________________________________</p>
       <h3>8. Privacidade e uso de imagem</h3>
-      <p>As informações desta ficha serão utilizadas somente para organizar e avaliar a segurança do atendimento, com acesso restrito e armazenamento protegido. <b>Autorização de imagem:</b> {record.data.image_consent || "—"} &nbsp; <b>Nome:</b> {record.data.image_name || "—"} &nbsp; <b>Data:</b> {record.data.image_date || "—"}</p>
+      <p>As informações desta ficha serão utilizadas somente para organizar e avaliar a segurança do atendimento, com acesso restrito e armazenamento protegido. <b>Autorização de imagem:</b> {record.data.image_consent || "Não informado"}</p>
+      <p><b>Nome:</b> {record.data.full_name} &nbsp; <b>Data:</b> ____/____/________</p>
       <p>Assinatura específica para uso de imagem: ______________________________________________</p>
       <p className="safety-note"><b>Lembrete de segurança:</b> Não realizar a sessão e orientar avaliação de saúde diante de suspeita de trombose/embolia, febre ou infecção aguda, falta de ar, dor no peito, inchaço súbito sem causa conhecida ou descompensação cardíaca/renal. Em urgência, buscar atendimento imediato.</p>
-      {record.data.admin_notes && <p><b>Notas internas de acompanhamento:</b> {record.data.admin_notes}</p>}
       <footer>Fabi Drenagem Linfática · Documento confidencial</footer>
     </div>
   );
@@ -477,44 +518,36 @@ function App() {
                   <Field label="Nome completo" value={answers.full_name} onChange={(v) => setTop("full_name", v)} required />
                   <Field label="Data de preenchimento" type="date" value={answers.form_date || new Date().toISOString().slice(0, 10)} onChange={(v) => setTop("form_date", v)} required />
                   <Field label="Data de nascimento" type="date" value={answers.birth_date} onChange={(v) => setTop("birth_date", v)} required />
-                  <Field label="Idade" type="number" value={answers.age} onChange={(v) => setTop("age", v)} />
+                  <Field label="Idade" type="number" value={answers.age} onChange={(v) => setTop("age", v)} required min="1" max="120" />
                   <Field label="Telefone / WhatsApp" type="tel" value={answers.phone} onChange={(v) => setTop("phone", v)} required />
-                  <Field label="Profissão" value={answers.profession} onChange={(v) => setTop("profession", v)} />
-                  <Field label="Contato de emergência" value={answers.emergency_contact} onChange={(v) => setTop("emergency_contact", v)} />
+                  <Field label="Profissão" value={answers.profession} onChange={(v) => setTop("profession", v)} required />
+                  <Field label="Contato de emergência" value={answers.emergency_contact} onChange={(v) => setTop("emergency_contact", v)} required />
                 </div>
               </Section>
               <Section number="02" title="Objetivo e histórico" description="O que você espera do atendimento?">
+                <p className="required-group-label">Principal objetivo <i>*</i></p>
                 <div className="checkbox-grid">{objectiveChoices.map((choice) => <label className="check-choice" key={choice}><input type="checkbox" checked={answers.objective.includes(choice)} onChange={(e) => setTop("objective", e.target.checked ? [...answers.objective, choice] : answers.objective.filter((x) => x !== choice))} />{choice}</label>)}</div>
-                <div className="field-grid"><Field label="Outro objetivo / detalhes" value={answers.objective_details} onChange={(v) => setTop("objective_details", v)} /><Field label="Regiões de interesse / queixa principal" value={answers.concerns} onChange={(v) => setTop("concerns", v)} /></div>
-                <YesNo label="Já realizou drenagem linfática manual anteriormente?" value={answers.previous_dlm} onChange={(v) => setTop("previous_dlm", v)} />
-                <Field label="Quando / quantas sessões?" value={answers.previous_sessions} onChange={(v) => setTop("previous_sessions", v)} />
+                <div className="field-grid"><Field label="Outro objetivo / detalhes" value={answers.objective_details} onChange={(v) => setTop("objective_details", v)} required={answers.objective.includes("Outro")} /><Field label="Regiões de interesse / queixa principal" value={answers.concerns} onChange={(v) => setTop("concerns", v)} required /></div>
+                <YesNo label="Já realizou drenagem linfática manual anteriormente?" value={answers.previous_dlm} onChange={(v) => setTop("previous_dlm", v)} required />
+                {answers.previous_dlm === "Sim" && <Field label="Quando / quantas sessões?" value={answers.previous_sessions} onChange={(v) => setTop("previous_sessions", v)} required />}
               </Section>
               <Section number="03" title="Histórico de saúde" description="Essas informações ajudam a avaliar os cuidados necessários.">
-                <div className="questions-grid">{healthQuestions.map(([key, label]) => <YesNo key={key} label={label} value={answers.health[key]} onChange={(v) => setNested("health", key, v)} />)}</div>
+                <div className="questions-grid">{healthQuestions.map(([key, label]) => <YesNo key={key} label={label} value={answers.health[key]} onChange={(v) => setNested("health", key, v)} required />)}</div>
                 <TextArea label="Detalhes (medicamentos, doenças, cirurgia/data, alergias, local dos sintomas etc.)" value={answers.health_details} onChange={(v) => setTop("health_details", v)} />
                 <p className="fine-print">Pós-operatório somente após liberação/orientação do profissional responsável e dentro do escopo de atuação. A ficha não substitui avaliação médica.</p>
               </Section>
               <Section number="04" title="Hábitos e informações complementares">
-                <div className="questions-grid">{habitQuestions.map(([key, label]) => <YesNo key={key} label={label} value={answers.habits[key]} onChange={(v) => setNested("habits", key, v)} />)}</div>
-                <div className="field-grid"><Field label="Consumo aproximado de água por dia" value={answers.water} onChange={(v) => setTop("water", v)} placeholder="Ex.: 2 litros" /><Field label="Pressão arterial (se aferida)" value={answers.blood_pressure} onChange={(v) => setTop("blood_pressure", v)} placeholder="Ex.: 12 por 8" /></div>
+                <div className="questions-grid">{habitQuestions.map(([key, label]) => <YesNo key={key} label={label} value={answers.habits[key]} onChange={(v) => setNested("habits", key, v)} required />)}</div>
+                <div className="field-grid"><Field label="Consumo aproximado de água por dia" value={answers.water} onChange={(v) => setTop("water", v)} placeholder="Ex.: 2 litros" required /><Field label="Pressão arterial (se aferida)" value={answers.blood_pressure} onChange={(v) => setTop("blood_pressure", v)} placeholder="Ex.: 12 por 8" /></div>
                 <TextArea label="Detalhes / observações sobre hábitos e dispositivos" value={answers.habit_details} onChange={(v) => setTop("habit_details", v)} />
-              </Section>
-              <Section number="05" title="Avaliação, cuidados e observações">
-                <TextArea label="Queixas relatadas" value={answers.reported_complaints} onChange={(v) => setTop("reported_complaints", v)} />
-                <TextArea label="Observações relevantes / cuidados / orientações / encaminhamentos" value={answers.clinical_notes} onChange={(v) => setTop("clinical_notes", v)} />
-              </Section>
-              <Section number="06" title="Controle das sessões" description="As sessões podem ser registradas junto com a Fabi.">
-                <div className="session-list">{answers.sessions.map((session, index) => <div className="session-row" key={index}><b>{index + 1}ª</b><input aria-label={`Data da sessão ${index + 1}`} type="date" value={session.date} onChange={(e) => { const sessions = [...answers.sessions]; sessions[index] = { ...sessions[index], date: e.target.value }; setTop("sessions", sessions); }} /><input aria-label={`Observação da sessão ${index + 1}`} placeholder="Observação (opcional)" value={session.notes} onChange={(e) => { const sessions = [...answers.sessions]; sessions[index] = { ...sessions[index], notes: e.target.value }; setTop("sessions", sessions); }} /></div>)}</div>
               </Section>
               <Section number="07" title="Declaração e consentimento">
                 <div className="consent-text">Declaro que respondi às perguntas com informações verdadeiras e me comprometo a comunicar qualquer mudança no meu estado de saúde, uso de medicamentos, gestação, cirurgia ou sintomas antes de cada sessão. Recebi explicações sobre a proposta, os limites e os possíveis desconfortos da drenagem linfática manual. Pude fazer perguntas e compreendo que posso não iniciar ou interromper o atendimento a qualquer momento. Entendo que esta ficha não substitui avaliação médica e não garante resultado específico. O procedimento poderá ser adiado ou não realizado se forem identificados sinais ou condições que exijam avaliação de saúde.</div>
                 <label className="check-choice consent-check"><input type="checkbox" required checked={answers.consent === true} onChange={(e) => setTop("consent", e.target.checked)} />Li e concordo com a declaração acima.</label>
-                <div className="field-grid"><Field label="Nome completo (assinatura)" value={answers.signature_name} onChange={(v) => setTop("signature_name", v)} required /><Field label="Data" type="date" value={answers.consent_date || new Date().toISOString().slice(0, 10)} onChange={(v) => setTop("consent_date", v)} required /></div>
               </Section>
               <Section number="08" title="Privacidade e uso de imagem">
                 <p className="consent-text">As informações desta ficha incluem dados pessoais e podem incluir dados sensíveis de saúde. Serão utilizadas somente para organizar e avaliar a segurança do atendimento, com acesso restrito e armazenamento protegido. A recusa à autorização de imagem não interfere no atendimento.</p>
                 <fieldset className="image-consent"><legend>Autorização de uso de imagem <span>· opcional</span></legend><label className="check-choice"><input type="radio" name="image" value="Autorizo" checked={answers.image_consent === "Autorizo"} onChange={() => setTop("image_consent", "Autorizo")} />Autorizo o uso de fotos/vídeos para divulgação profissional</label><label className="check-choice"><input type="radio" name="image" value="Não autorizo" checked={answers.image_consent === "Não autorizo"} onChange={() => setTop("image_consent", "Não autorizo")} />Não autorizo</label></fieldset>
-                <div className="field-grid"><Field label="Nome" value={answers.image_name} onChange={(v) => setTop("image_name", v)} /><Field label="Data" type="date" value={answers.image_date} onChange={(v) => setTop("image_date", v)} /></div>
               </Section>
               <div className="safety-callout"><ShieldCheck size={20} /><div><b>Lembrete de segurança</b><p>Não realizar a sessão e orientar avaliação de saúde diante de suspeita de trombose/embolia, febre ou infecção aguda, falta de ar, dor no peito, inchaço súbito sem causa conhecida ou descompensação cardíaca/renal. Em urgência, buscar atendimento imediato.</p></div></div>
               <div className="form-submit"><span>Fabi Drenagem Linfática <i>· Documento confidencial</i></span><button className="button primary" disabled={busy}>{busy ? "Enviando..." : "Enviar ficha com segurança"} <ArrowRight size={17} /></button></div>
@@ -592,7 +625,7 @@ function App() {
                   <div className="day-appointments-heading"><div><h3>{parseDateKey(selectedDate).toLocaleDateString("pt-BR", { weekday: "long", day: "numeric", month: "long" })}</h3><span>{appointments.filter((item) => item.appointment_date === selectedDate).length} horários</span></div><button className="text-button" onClick={() => setAppointmentForm((current) => ({ ...current, appointment_date: selectedDate }))}><Plus size={14} /> Novo horário</button></div>
                   {appointments.filter((item) => item.appointment_date === selectedDate).length === 0
                     ? <div className="calendar-empty">Nenhum atendimento neste dia.</div>
-                    : <div className="appointment-list">{appointments.filter((item) => item.appointment_date === selectedDate).map((appointment) => <article className="appointment-card" key={appointment.id}><span className="appointment-time"><Clock3 size={15} />{appointment.appointment_time}</span><div><b>{appointment.client_name}</b><span>{appointment.phone}</span>{appointment.notes && <small>{appointment.notes}</small>}</div><span className="appointment-status">Aguardando confirmação</span></article>)}</div>}
+                    : <div className="appointment-list">{appointments.filter((item) => item.appointment_date === selectedDate).map((appointment) => <article className="appointment-card" key={appointment.id}><span className="appointment-time"><Clock3 size={15} />{appointment.appointment_time}</span><div><b>{appointment.client_name}</b><span>{appointment.phone}</span>{appointment.notes && <small>{appointment.notes}</small>}</div><span className={`appointment-status ${appointment.status === "confirmed" ? "confirmed" : ""}`}>{appointment.status === "confirmed" ? "Confirmada" : "Aguardando confirmação"}</span>{appointment.status === "pending_confirmation" && <button className="appointment-confirm" disabled={busy} onClick={() => setAppointmentStatus(appointment, "confirmed")}><Check size={14} /> Marcar confirmada</button>}</article>)}</div>}
                 </div>
               </section>
               <section className="appointment-form-panel">
@@ -603,7 +636,7 @@ function App() {
                   <Field label="Data" type="date" value={appointmentForm.appointment_date} onChange={setAppointmentDate} required />
                   <Field label="Horário" type="time" value={appointmentForm.appointment_time} onChange={(v) => setAppointmentForm((current) => ({ ...current, appointment_time: v }))} required />
                   <TextArea label="Observações (opcional)" value={appointmentForm.notes} onChange={(v) => setAppointmentForm((current) => ({ ...current, notes: v }))} placeholder="Ex.: duração ou informação útil para o atendimento" />
-                  <div className="calendar-notice"><ShieldCheck size={16} /><span>O horário ficará salvo na agenda. A integração de confirmação por WhatsApp/n8n será adicionada depois.</span></div>
+                  <div className="calendar-notice"><ShieldCheck size={16} /><span>Combine o horário diretamente com a cliente. Depois que ela confirmar, marque o agendamento como confirmado na agenda.</span></div>
                   <button className="button primary calendar-submit" disabled={busy}><CalendarDays size={16} />{busy ? "Salvando..." : "Salvar na agenda"}</button>
                 </form>
               </section>
@@ -613,8 +646,18 @@ function App() {
 
         {page === "admin-record" && selectedRecord && (
           <div className="content-page admin-detail"><button className="back-link no-print" onClick={() => go("admin")}><ArrowLeft size={15} /> Voltar para clientes</button><div className="admin-heading"><div><span className="eyebrow">FICHA CONFIDENCIAL</span><h1>{selectedRecord.data.full_name}</h1><p>Cadastrada em {new Date(selectedRecord.created_at).toLocaleDateString("pt-BR")}</p></div><button className="button secondary no-print" onClick={() => window.print()}><Printer size={16} /> Imprimir</button></div>
-            <form onSubmit={saveRecord} className="admin-edit no-print"><h2>Acompanhamento das sessões</h2><p>Atualize datas e observações após cada atendimento.</p><div className="session-list">{selectedRecord.data.sessions.map((session, index) => <div className="session-row" key={index}><b>{index + 1}ª</b><input aria-label={`Data da sessão ${index + 1}`} type="date" value={session.date || ""} onChange={(e) => { const sessions = [...selectedRecord.data.sessions]; sessions[index] = { ...sessions[index], date: e.target.value }; setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, sessions } }); }} /><input aria-label={`Observação da sessão ${index + 1}`} placeholder="Observação (opcional)" value={session.notes || ""} onChange={(e) => { const sessions = [...selectedRecord.data.sessions]; sessions[index] = { ...sessions[index], notes: e.target.value }; setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, sessions } }); }} /></div>)}</div><TextArea label="Notas internas de acompanhamento" value={selectedRecord.data.admin_notes} onChange={(v) => setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, admin_notes: v } })} /><div className="form-submit"><span>{message}</span><button className="button primary" disabled={busy}>{busy ? "Salvando..." : "Salvar acompanhamento"} <Check size={16} /></button></div></form>
-            {printRecord(selectedRecord)}
+            <form onSubmit={saveRecord} className="admin-edit no-print">
+              <h2>5. Avaliação, cuidados e observações</h2>
+              <p>Preenchido pela Fabi após revisar a ficha da cliente.</p>
+              <TextArea label="Queixas relatadas" value={selectedRecord.data.reported_complaints} onChange={(v) => setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, reported_complaints: v } })} />
+              <TextArea label="Observações relevantes / cuidados / orientações / encaminhamentos" value={selectedRecord.data.clinical_notes} onChange={(v) => setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, clinical_notes: v } })} />
+              <h2>6. Controle das sessões</h2>
+              <p>Atualize as datas e observações após cada atendimento.</p>
+              <div className="session-list">{(selectedRecord.data.sessions || Array.from({ length: 10 }, () => ({ date: "", notes: "" }))).map((session, index) => <div className="session-row" key={index}><b>{index + 1}ª</b><input aria-label={`Data da sessão ${index + 1}`} type="date" value={session.date || ""} onChange={(e) => { const sessions = [...(selectedRecord.data.sessions || Array.from({ length: 10 }, () => ({ date: "", notes: "" })))]; sessions[index] = { ...sessions[index], date: e.target.value }; setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, sessions } }); }} /><input aria-label={`Observação da sessão ${index + 1}`} placeholder="Observação (opcional)" value={session.notes || ""} onChange={(e) => { const sessions = [...(selectedRecord.data.sessions || Array.from({ length: 10 }, () => ({ date: "", notes: "" })))]; sessions[index] = { ...sessions[index], notes: e.target.value }; setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, sessions } }); }} /></div>)}</div>
+              <TextArea label="Notas internas de acompanhamento" value={selectedRecord.data.admin_notes} onChange={(v) => setSelectedRecord({ ...selectedRecord, data: { ...selectedRecord.data, admin_notes: v } })} />
+              <div className="form-submit"><span>{message}</span><button className="button primary" disabled={busy}>{busy ? "Salvando..." : "Salvar avaliação e sessões"} <Check size={16} /></button></div>
+            </form>
+            {printRecord(selectedRecord, true)}
           </div>
         )}
       </main>
