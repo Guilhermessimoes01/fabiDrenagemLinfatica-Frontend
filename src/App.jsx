@@ -26,6 +26,7 @@ import {
 const AUTH_API = import.meta.env.VITE_AUTH_API_URL || "http://localhost:8001";
 const RECORDS_API = import.meta.env.VITE_RECORDS_API_URL || "http://localhost:8002";
 const emptyAnswers = {
+  form_date: dateKey(new Date()),
   objective: [],
   previous_dlm: "",
   health: {},
@@ -437,6 +438,7 @@ function App() {
       <h3>1. Identificação</h3>
       <p><b>Nome:</b> {record.data.full_name} &nbsp; <b>Nascimento:</b> {record.data.birth_date} &nbsp; <b>Telefone:</b> {record.data.phone}</p>
       <p><b>Profissão:</b> {record.data.profession} &nbsp; <b>Contato de emergência:</b> {record.data.emergency_contact}</p>
+      {Number(record.data.age) < 18 && <p><b>Paciente menor de 18 anos — possui autorização médica:</b> {record.data.minor_medical_authorization || "—"}. É obrigatório levar a autorização médica e uma cópia ao atendimento.</p>}
       <h3>2. Objetivo e histórico</h3>
       <p><b>Objetivo:</b> {(record.data.objective || []).join(", ")} {record.data.objective_details}</p>
       <p><b>Regiões/queixa:</b> {record.data.concerns} &nbsp; <b>DLM anterior:</b> {record.data.previous_dlm}</p>
@@ -516,13 +518,14 @@ function App() {
               <Section number="01" title="Identificação" description="Seus dados para um atendimento cuidadoso.">
                 <div className="field-grid">
                   <Field label="Nome completo" value={answers.full_name} onChange={(v) => setTop("full_name", v)} required />
-                  <Field label="Data de preenchimento" type="date" value={answers.form_date || new Date().toISOString().slice(0, 10)} onChange={(v) => setTop("form_date", v)} required />
+                  <Field label="Data de preenchimento" type="date" value={answers.form_date} onChange={(v) => setTop("form_date", v)} required />
                   <Field label="Data de nascimento" type="date" value={answers.birth_date} onChange={(v) => setTop("birth_date", v)} required />
                   <Field label="Idade" type="number" value={answers.age} onChange={(v) => setTop("age", v)} required min="1" max="120" />
                   <Field label="Telefone / WhatsApp" type="tel" value={answers.phone} onChange={(v) => setTop("phone", v)} required />
                   <Field label="Profissão" value={answers.profession} onChange={(v) => setTop("profession", v)} required />
                   <Field label="Contato de emergência" value={answers.emergency_contact} onChange={(v) => setTop("emergency_contact", v)} required />
                 </div>
+                {answers.age !== "" && Number(answers.age) < 18 && <div className="minor-authorization"><b>Paciente menor de 18 anos</b><p>É obrigatório levar a autorização médica e uma cópia no dia do atendimento.</p><YesNo label="A paciente possui autorização médica?" value={answers.minor_medical_authorization} onChange={(v) => setTop("minor_medical_authorization", v)} required /></div>}
               </Section>
               <Section number="02" title="Objetivo e histórico" description="O que você espera do atendimento?">
                 <p className="required-group-label">Principal objetivo <i>*</i></p>

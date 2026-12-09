@@ -172,6 +172,26 @@ body {
   font-style: normal;
 }
 
+.minor-authorization {
+  margin: 4px 0 2px;
+  padding: 14px 15px 2px;
+  color: #7d324d;
+  background: #fff3f4;
+  border: 1px solid #f0d7de;
+  border-radius: 6px;
+}
+
+.minor-authorization > b {
+  font-size: 12px;
+}
+
+.minor-authorization > p {
+  margin: 5px 0 12px;
+  color: #745b63;
+  font-size: 11px;
+  line-height: 1.6;
+}
+
 .section-number {
   background: #fff0f2;
 }
